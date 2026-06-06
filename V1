@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500&display=swap');
+
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100%; height: 100%;
+    background: #f5f5f5;
+    font-family: 'DM Sans', sans-serif;
+    overflow: hidden;
+  }
+
+  .app {
+    width: 100vw;
+    height: 100vh;
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+
+  /* Lueur ambiante très subtile derrière la sphère */
+  .glow {
+    position: absolute;
+    width: 360px;
+    height: 360px;
+    border-radius: 50%;
+    background: radial-gradient(circle,
+      rgba(160, 180, 255, 0.09) 0%,
+      rgba(180, 220, 255, 0.05) 50%,
+      transparent 75%
+    );
+    animation: glowPulse 5s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes glowPulse {
+    0%, 100% { transform: scale(1); opacity: 0.7; }
+    50%       { transform: scale(1.12); opacity: 1; }
+  }
+
+  /* Anneaux pulsants */
+  .rings {
+    position: absolute;
+    width: 240px;
+    height: 240px;
+    pointer-events: none;
+  }
+  .ring {
+    position: absolute;
+    border-radius: 50%;
+    border: 0.5px solid rgba(150, 170, 230, 0.15);
+    animation: ringOut 4s ease-out infinite;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .ring:nth-child(1) { width: 260px; height: 260px; animation-delay: 0s; }
+  .ring:nth-child(2) { width: 310px; height: 310px; animation-delay: 1.3s; }
+  .ring:nth-child(3) { width: 380px; height: 380px; animation-delay: 2.6s; }
+  @keyframes ringOut {
+    0%   { opacity: 0; transform: translate(-50%,-50%) scale(0.9); }
+    20%  { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%,-50%) scale(1.12); }
+  }
+
+  /* Canvas wrapper */
+  .sphere-wrap {
+    position: relative;
+    width: 240px;
+    height: 240px;
+    cursor: pointer;
+    z-index: 10;
+  }
+
+  canvas {
+    display: block;
+    width: 240px;
+    height: 240px;
+    border-radius: 50%;
+    /* Ombre portée très légère comme dans la photo */
+    filter: drop-shadow(0 18px 40px rgba(80, 100, 200, 0.13))
+            drop-shadow(0 4px 12px rgba(100, 130, 220, 0.08));
+    transition: filter 0.3s ease;
+  }
+  .sphere-wrap:hover canvas {
+    filter: drop-shadow(0 22px 50px rgba(80, 100, 200, 0.2))
+            drop-shadow(0 6px 18px rgba(100, 130, 220, 0.14));
+  }
+
+  /* Label bas */
+  .status {
+    position: absolute;
+    bottom: 48px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    letter-spacing: 0.2em;
+    color: rgba(0,0,0,0.2);
+    text-transform: uppercase;
+    font-weight: 400;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .dot {
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: rgba(80, 200, 140, 0.65);
+    animation: dotBlink 2.5s ease-in-out infinite;
+  }
+  @keyframes dotBlink {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.2; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="glow"></div>
+  <div class="rings">
+    <div class="ring"></div>
+    <div class="ring"></div>
+    <div class="ring"></div>
+  </div>
+  <div class="sphere-wrap" id="wrap">
+    <canvas id="c" width="480" height="480"></canvas>
+  </div>
+  <div class="status">
+    <div class="dot"></div>
+    Agent actif
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+const W = 480, H = 480;
+const CX = W / 2, CY = H / 2;
+const BASE_R = 185;
+
+let t = 0;
+let mouseX = CX, mouseY = CY;
+
+/* Légère interaction souris */
+document.getElementById('wrap').addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const scale = W / rect.width;
+  mouseX = (e.clientX - rect.left) * scale;
+  mouseY = (e.clientY - rect.top)  * scale;
+});
+document.getElementById('wrap').addEventListener('mouseleave', () => {
+  mouseX = CX; mouseY = CY;
+});
+
+/* Perturbations organiques — peu nombreuses, faible amplitude
+   pour rester proche d'une sphère, comme dans la photo */
+const waves = [
+  { freq: 2, amp: 7,  speed: 0.28, phase: 0.0 },
+  { freq: 3, amp: 5,  speed: 0.19, phase: 1.1 },
+  { freq: 4, amp: 4,  speed: 0.35, phase: 2.4 },
+  { freq: 5, amp: 3,  speed: 0.22, phase: 0.7 },
+  { freq: 1, amp: 6,  speed: 0.14, phase: 3.1 },
+];
+
+function getR(angle, time) {
+  let r = BASE_R;
+  for (const w of waves) {
+    r += Math.sin(angle * w.freq + w.phase + time * w.speed) * w.amp;
+  }
+  return r;
+}
+
+function buildClipPath(time) {
+  const steps = 256;
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const r = getR(a, time);
+    const x = CX + Math.cos(a) * r;
+    const y = CY + Math.sin(a) * r;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function draw() {
+  t += 0.008;
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.save();
+  buildClipPath(t);
+  ctx.clip();
+
+  /* ── Couche 1 : fond base bleu-violet clair (comme la photo) ── */
+  const base = ctx.createRadialGradient(CX - 30, CY - 40, 20, CX, CY, BASE_R + 20);
+  base.addColorStop(0.0, 'hsl(220, 55%, 90%)');   /* blanc-bleu centre */
+  base.addColorStop(0.35,'hsl(210, 65%, 82%)');   /* bleu doux */
+  base.addColorStop(0.65,'hsl(200, 70%, 70%)');   /* bleu-cyan */
+  base.addColorStop(1.0, 'hsl(230, 60%, 50%)');   /* bleu profond bord */
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, W, H);
+
+  /* ── Couche 2 : iridescence animée (hue shift) ── */
+  const hue = t * 18; /* rotation lente de teinte */
+  const irid = ctx.createLinearGradient(
+    CX + Math.cos(t * 0.25) * 140,
+    CY + Math.sin(t * 0.18) * 100,
+    CX - Math.cos(t * 0.25) * 140,
+    CY - Math.sin(t * 0.18) * 100
+  );
+  irid.addColorStop(0.0,  `hsla(${270 + hue},  75%, 65%, 0.55)`);  /* violet */
+  irid.addColorStop(0.2,  `hsla(${195 + hue},  85%, 68%, 0.50)`);  /* cyan */
+  irid.addColorStop(0.42, `hsla(${160 + hue},  70%, 65%, 0.40)`);  /* vert-cyan */
+  irid.addColorStop(0.58, `hsla(${210 + hue},  80%, 70%, 0.45)`);  /* bleu */
+  irid.addColorStop(0.78, `hsla(${300 + hue},  65%, 62%, 0.50)`);  /* rose-violet */
+  irid.addColorStop(1.0,  `hsla(${50  + hue},  85%, 68%, 0.40)`);  /* or-jaune */
+  ctx.fillStyle = irid;
+  ctx.fillRect(0, 0, W, H);
+
+  /* ── Couche 3 : flux secondaire perpendiculaire ── */
+  const irid2 = ctx.createLinearGradient(
+    CX + Math.sin(t * 0.3) * 100,
+    CY - Math.cos(t * 0.22) * 120,
+    CX - Math.sin(t * 0.3) * 100,
+    CY + Math.cos(t * 0.22) * 120
+  );
+  irid2.addColorStop(0.0, `hsla(${340 + hue}, 80%, 70%, 0.30)`);  /* rose */
+  irid2.addColorStop(0.5, `hsla(${175 + hue}, 75%, 65%, 0.20)`);  /* teal */
+  irid2.addColorStop(1.0, `hsla(${260 + hue}, 70%, 60%, 0.28)`);  /* violet */
+  ctx.fillStyle = irid2;
+  ctx.fillRect(0, 0, W, H);
+
+  /* ── Couche 4 : reflet principal haut-gauche (spéculaire) ── */
+  const spec = ctx.createRadialGradient(CX - 65, CY - 70, 4, CX - 50, CY - 55, 100);
+  spec.addColorStop(0.0, 'rgba(255, 255, 255, 0.82)');
+  spec.addColorStop(0.3, 'rgba(240, 245, 255, 0.45)');
+  spec.addColorStop(0.7, 'rgba(220, 235, 255, 0.12)');
+  spec.addColorStop(1.0, 'rgba(255, 255, 255, 0.00)');
+  ctx.fillStyle = spec;
+  ctx.fillRect(0, 0, W, H);
+
+  /* ── Couche 5 : micro-reflet bas-droit (comme dans la photo) ── */
+  const spec2 = ctx.createRadialGradient(CX + 70, CY + 60, 2, CX + 65, CY + 55, 55);
+  spec2.addColorStop(0.0, 'rgba(255, 255, 255, 0.30)');
+  spec2.addColorStop(1.0, 'rgba(255, 255, 255, 0.00)');
+  ctx.fillStyle = spec2;
+  ctx.fillRect(0, 0, W, H);
+
+  /* ── Couche 6 : assombrissement bord (donne le volume) ── */
+  const edge = ctx.createRadialGradient(CX, CY, BASE_R * 0.50, CX, CY, BASE_R + 25);
+  edge.addColorStop(0.0, 'rgba(0,   0,  0,  0.00)');
+  edge.addColorStop(0.6, 'rgba(10, 15, 50,  0.05)');
+  edge.addColorStop(0.85,'rgba(10, 10, 60,  0.20)');
+  edge.addColorStop(1.0, 'rgba(5,   5, 40,  0.52)');
+  ctx.fillStyle = edge;
+  ctx.fillRect(0, 0, W, H);
+
+  /* ── Couche 7 : tache colorée animée (effet huile) ── */
+  const oil = ctx.createRadialGradient(
+    CX + Math.cos(t * 0.4) * 60,
+    CY + Math.sin(t * 0.55) * 50,
+    5,
+    CX + Math.cos(t * 0.4) * 60,
+    CY + Math.sin(t * 0.55) * 50,
+    90
+  );
+  oil.addColorStop(0.0, `hsla(${40 + hue}, 100%, 72%, 0.28)`);
+  oil.addColorStop(0.5, `hsla(${170 + hue}, 90%, 65%, 0.14)`);
+  oil.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = oil;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.restore();
+
+  /* ── Contour très doux ── */
+  buildClipPath(t);
+  ctx.strokeStyle = 'rgba(150, 170, 220, 0.18)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  requestAnimationFrame(draw);
+}
+
+draw();
+</script>
+</body>
+</html>
